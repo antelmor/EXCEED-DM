@@ -40,6 +40,12 @@ $hdf5_lib_dir  = /mnt/hdf5/lib
 $fftw3_inc_dir = /usr/include 
 $fftw3_lib_dir = /usr/lib/x86_64-linux-gnu 
 
+# Intel FFTW paths (used only with local-intelnextgen mode)
+# Should use ${MKLROOT} instead of /opt/intel/mkl
+
+$fftw3_intel_inc_dir = /opt/intel/mkl/include/fftw
+$fftw3_intel_lib_dir = /opt/intel/mkl/lib/intel64
+
 ###############################################################################
 ###############################################################################
 
@@ -48,6 +54,7 @@ $fftw3_lib_dir = /usr/lib/x86_64-linux-gnu
 [modes]
 modes = local-gnu local-gnu-debug
         local-intel local-intel-debug
+        local-intelnextgen local-intelnextgen-debug
         ubuntu-gnu ubuntu-gnu-debug
         ubuntu-intel
         lrc-gnu
@@ -66,6 +73,14 @@ $FLAGS-DEBUG = -fbounds-check
                 -O0
                 -g
                 -fbacktrace
+$FLAGS-INTEL-DEBUG = -O0
+		     -g
+                     -traceback
+                     -qopenmp
+                     -heap-arrays
+                     -check:arg_temp_created
+                     -warn all
+                     -c
 
 ##############################################################################
 
@@ -157,13 +172,60 @@ output   = exdm
 template = template-intel
 help     = Local machine build compiled with Intel compilier. Debug.
 cflags   = -c $FLAGS-DEBUG
-lflags   = $FLAGS-DEBUG
+lflags   = $FLAGS-DEBUG 
 include  = $fftw3_inc_dir $hdf5_inc_dir 
 libs     = $hdf5_lib_dir/libhdf5_fortran.a 
            $hdf5_lib_dir/libhdf5hl_fortran.a
            $hdf5_lib_dir/libhdf5_hl.a
            $hdf5_lib_dir/libhdf5.a
            $fftw3_lib_dir/libfftw3.a
+           -lpthread
+           -lsz
+           -lz
+           -ldl
+           -lm
+output   = exdm-debug
+
+[local-intelnextgen]
+template = template-intel
+compiler = intel_nextgen
+help     = Local machine build compiled with Intel compilier. Optimized.
+cflags   = -c -Ofast -qopenmp -xHost -heap-arrays
+lflags   =
+include  = $fftw3_intel_inc_dir $hdf5_inc_dir
+libs     = $hdf5_lib_dir/libhdf5_fortran.a
+           $hdf5_lib_dir/libhdf5hl_fortran.a
+           $hdf5_lib_dir/libhdf5_hl.a
+           $hdf5_lib_dir/libhdf5.a
+           -L$fftw3_intel_lib_dir
+           -lmkl_rt
+           -lfftw3_omp
+           -lfftw3
+           -fopenmp
+           -lpthread
+           -lsz
+           -lz
+           -ldl
+           -lm
+output   = exdm
+
+# build in debug mode
+[local-intelnextgen-debug]
+template = template-intel
+compiler = intel_nextgen
+help     = Local machine build compiled with Intel compilier. Debug.
+cflags   = $FLAGS-INTEL-DEBUG
+lflags   =
+include  = $fftw3_intel_inc_dir $hdf5_inc_dir
+libs     = $hdf5_lib_dir/libhdf5_fortran.a
+           $hdf5_lib_dir/libhdf5hl_fortran.a
+           $hdf5_lib_dir/libhdf5_hl.a
+           $hdf5_lib_dir/libhdf5.a
+           -L$fftw3_intel_lib_dir
+           -lmkl_rt
+           -lfftw3_omp
+           -lfftw3
+           -fopenmp
            -lpthread
            -lsz
            -lz
