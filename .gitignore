@@ -4,8 +4,7 @@ __pycache__
 
 .ipynb*
 
-build/
-build-debug/
+*build*/
 .fortls
 
 ###
