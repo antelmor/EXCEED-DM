@@ -3,7 +3,7 @@ import numpy as np
 
 def load_h5group_as_dict(h5group):
     '''
-    Converts an h5py.Group object into a dictionary of np.ndarrays
+    Converts an h5py.Group object into a dictionary of np.ndarrays. Used for testing purposes.
     '''
     out = {}
 
@@ -217,3 +217,27 @@ def vasp_to_exceedDM(
                     label = f'n_{i*num_kpoints + k + 1}'
                     real_group.create_dataset(label, data=components.real)
                     imag_group.create_dataset(label, data=components.imag)
+
+if __name__ == '__main__':
+
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(description="Convert VASP output data into EXCEED-DM electronic configuration file")
+    parser.add_argument('-v', '--vasprun', type=str, default='vasprun.xml', help='Path to vasprun.xml file.')
+    parser.add_argument('-w', '--wavecar', type=str, default='WAVECAR', help='Path to WAVECAR file.')
+    parser.add_argument('-p', '--potcar', type=str, default='POTCAR', help='Path to POTCAR file.')
+    parser.add_argument('-o', '--outfile', type=str, default='DM_electron_configuration.hdf5', help='Output filename.')
+    parser.add_argument('-c', '--cutoff', type=float, default=1000, help='PawPySeed cutoff energy in eV for all electron reconstruction.')
+    parser.add_argument('-b', '--bandgap', type=float, default=None, help='Bandgap value to do a scissor cut correction if passed.')
+    parser.add_argument('--no-all-electron', action='store_true', help='Disables all-electron reconstruction.')
+    args = parser.parse_args()
+
+    vasp_to_exceedDM(
+        vasprun_filename=args.vasprun,
+        wavecar_filename=args.wavecar,
+        potcar_filename=args.potcar,
+        outfile=args.outfile,
+        all_electron=not args.no_all_electron,
+        cutoff=args.cutoff,
+        bandgap=args.bandgap
+    )
