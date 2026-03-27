@@ -151,7 +151,7 @@ def vasp_to_exceedDM(
     if bandgap is not None:
         HOS_energy = data['energy'][:num_valence].max()
         LUS_energy = data['energy'][num_valence:].min()
-        data['energy'] += bandgap + HOS_energy - LUS_energy
+        data['energy'][num_valence:] += bandgap + HOS_energy - LUS_energy
 
     if all_electron:
         unique_gpoints, ngpoints, wfc_data = get_wavefunction_data_pawpy(
