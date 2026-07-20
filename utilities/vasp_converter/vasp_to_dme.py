@@ -2,6 +2,17 @@
 
 import h5py
 import numpy as np
+import multiprocessing as mp
+
+from pymatgen.io.vasp import Vasprun
+from pymatgen.io.vasp.inputs import Potcar
+from pymatgen.io.vasp.outputs import Wavecar
+from pawpyseed.core.wavefunction import Wavefunction, CoreRegion
+from pawpyseed.core.momentum import MomentumMatrix
+from pawpyseed.core import pawpyc
+
+from functools import partial
+from tqdm import tqdm
 
 def load_h5group_as_dict(h5group):
     '''
@@ -94,18 +105,12 @@ def get_wavefunction_data(wavecar_filename):
 
     return unique_gpoints, ngpoints, wfc_data
 
-
-def get_wavefunction_data_pawpy(
-    wavecar_file, potcar_file, vasprun_file, cutoff=1000,
-):
-    import numpy as np
-    from tqdm.auto import tqdm
-    from pymatgen.io.vasp import Vasprun
-    from pymatgen.io.vasp.inputs import Potcar
-    from pymatgen.io.vasp.outputs import Wavecar
-    from pawpyseed.core.wavefunction import Wavefunction, CoreRegion
-    from pawpyseed.core.momentum import MomentumMatrix
-    from pawpyseed.core import pawpyc
+def _build_momentum_matrix(
+        wavecar_file,
+        potcar_file,
+        vasprun_file,
+        cutoff
+    ):
 
     # Set up Wavefunction and MomentumMatrix objects
     vr = Vasprun(vasprun_file)
@@ -114,20 +119,98 @@ def get_wavefunction_data_pawpy(
     symprec = vr.parameters["SYMPREC"]
     potcar = Potcar.from_file(potcar_file)
     pwf = pawpyc.PWFPointer(wavecar_file, vr)
-    wf = Wavefunction(structure, pwf, CoreRegion(potcar), dim, symprec, True)
+    
+    wf = Wavefunction(
+            structure, 
+            pwf, 
+            CoreRegion(potcar), 
+            dim, 
+            symprec, 
+            True
+    )
+
     mm = MomentumMatrix(wf, cutoff)
 
-    # g-point grid and number of k-points and bands
-    gpoints = mm.momentum_grid
-    nkpts = wf.nwk
+    return wf, mm
+
+_wf_worker = None
+_mm_worker = None
+_nbands_worker = None
+_ngpoints_worker = None
+
+def _compute_wfc(kpt_idx):
+
+    result = np.empty(
+        (_nbands_worker, _ngpoints_worker),
+        dtype=np.complex128
+    )
+
+    for band_idx in range(_nbands_worker):
+        result[band_idx] = _mm_worker.get_reciprocal_fullfw(
+            band_idx, 
+            kpt_idx, 
+            0
+        )
+
+    return result
+
+def get_wavefunction_data_pawpy(
+        wavecar_file,
+        potcar_file,
+        vasprun_file,
+        cutoff=1000,
+        nprocs=1
+    ):
+
+    global _wf_worker, _mm_worker, _nbands_worker, _ngpoints_worker
+    
+    wf, mm = _build_momentum_matrix(
+        wavecar_file,
+        potcar_file,
+        vasprun_file,
+        cutoff,
+    )
+
     nbands = wf.nband
+    nkpts = wf.nwk
+    gpoints = mm.momentum_grid
     ngpoints = len(gpoints)
 
     wfc_data = np.zeros((nbands, nkpts, ngpoints), dtype=complex)
 
-    for kpt_idx in tqdm(range(nkpts), total=nkpts):
-        for band_idx in range(nbands):
-            wfc_data[band_idx, kpt_idx, :] = mm.get_reciprocal_fullfw(band_idx, kpt_idx, 0)
+    _wf_worker = wf
+    _mm_worker = mm
+    _nbands_worker = nbands
+    _ngpoints_worker = ngpoints
+
+    def add_to_result(wfc_term, kpt_idx):
+        wfc_data[:, kpt_idx] = wfc_term
+        progress_bar.update(1)
+
+    def on_error(e):
+        print(f"\n\u274c worker failed: {e}", flush=True)
+
+    with tqdm(total=nkpts) as progress_bar:    
+
+        ctx = mp.get_context('fork')
+
+        with ctx.Pool(processes=nprocs) as pool:
+
+            for kpt_idx in range(nkpts):
+                pool.apply_async(
+                    _compute_wfc,
+                    args=(kpt_idx,),
+                    callback=partial(add_to_result, kpt_idx=kpt_idx),
+                    error_callback=on_error
+                )
+
+            pool.close()
+            pool.join()
+
+        _wf_worker = None
+        _mm_worker = None
+        _nbands_worker = None
+        _ngpoints = None
 
     return gpoints, ngpoints, wfc_data
 
@@ -138,7 +221,8 @@ def vasp_to_exceedDM(
         outfile='DM_electron_configuration.hdf5',
         all_electron=True,
         cutoff=1000,
-        bandgap=None
+        bandgap=None,
+        nprocs=1
     ):
 
     data = get_data(vasprun_filename)
@@ -155,7 +239,11 @@ def vasp_to_exceedDM(
 
     if all_electron:
         unique_gpoints, ngpoints, wfc_data = get_wavefunction_data_pawpy(
-            wavecar_filename, potcar_filename, vasprun_filename, cutoff=cutoff
+            wavecar_filename, 
+            potcar_filename, 
+            vasprun_filename, 
+            cutoff=cutoff,
+            nprocs=nprocs
         )
     else:
         unique_gpoints, ngpoints, wfc_data = get_wavefunction_data(wavecar_filename)
@@ -232,6 +320,7 @@ if __name__ == '__main__':
     parser.add_argument('-c', '--cutoff', type=float, default=1000, help='PawPySeed cutoff energy in eV for all electron reconstruction.')
     parser.add_argument('-b', '--bandgap', type=float, default=None, help='Bandgap value to do a scissor cut correction if passed.')
     parser.add_argument('--no-all-electron', action='store_true', help='Disables all-electron reconstruction.')
+    parser.add_argument('--nprocs', type=int, default=1, help='Number of processes.')
     args = parser.parse_args()
 
     vasp_to_exceedDM(
@@ -241,5 +330,6 @@ if __name__ == '__main__':
         outfile=args.outfile,
         all_electron=not args.no_all_electron,
         cutoff=args.cutoff,
-        bandgap=args.bandgap
+        bandgap=args.bandgap,
+        nprocs=args.nprocs
     )
