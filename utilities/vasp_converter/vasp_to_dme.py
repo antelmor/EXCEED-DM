@@ -66,7 +66,10 @@ def get_data(vasprun_file):
         'b_vecs_A': b_vecs,
         'k_red': k_red,
         'k_weight': k_weight,
-        'pc_vol_A': pc_vol_A
+        'pc_vol_A': pc_vol_A,
+        'structure': structure,
+        'symprec': vr.parameters['SYMPREC'],
+        'kgrid': vr.kpoints.kpts[-1]
     }
 
 
@@ -249,6 +252,22 @@ def vasp_to_exceedDM(
         unique_gpoints, ngpoints, wfc_data = get_wavefunction_data(wavecar_filename)
 
     with h5py.File(outfile, 'w') as h5file:
+        # Write structure information
+        structure = data['structure']
+        structure_group = h5file.create_group('structure')
+        structure_group.create_dataset(
+            'cell', 
+            data=structure.lattice.matrix
+        )
+        structure_group.create_dataset(
+            'positions', 
+            data=structure.frac_coords
+        )
+        structure_group.create_dataset(
+            'numbers',
+            data=structure.atomic_numbers
+        )
+        structure_group.create_dataset('symprec', data=data['symprec'])
 
         # Initially we only consider PW_basis states (i. e. valence to conduction transitions)
         for state, num_bands in zip(['init', 'fin'], [num_valence, num_conduct]):
@@ -263,6 +282,7 @@ def vasp_to_exceedDM(
             # List of Z_eff parameters for each state. Set to 1 for now.
             num_states = num_kpoints * num_bands
             state_group = h5file[f'elec_states/{state}/bloch/PW_basis/state_info']
+            state_group.create_dataset('kgrid', data=data['kgrid'])
             state_group.create_dataset('Zeff_list', data=np.ones(num_states, dtype=np.int32))
 
             # Raw energies of all states
